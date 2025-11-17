@@ -1,0 +1,670 @@
+---
+title: "Enhancing Road Safety in Washington, D.C. Using Data-Driven Insights"
+author: "Meng Hsuan Ho, Pin Tzu Tseng, Dongni Li, Chun Hui Chu"
+date: "Apr 22, 2025"
+execute: 
+  echo: false
+format: html
+editor: visual
+jupyter: python3
+---
+
+# 1 Introduction
+
+Traffic safety remains a critical concern in urban environments, where external factors such as weather conditions and commuter traffic patterns can significantly influence the frequency and severity of crashes. Understanding these influences is essential for developing targeted interventions to improve roadway safety.
+
+This study focuses on Washington, D.C., analyzing traffic crash data from the year 2023 to investigate how different weather conditions (such as clear, rainy, and snowy days) and commute periods (morning and evening rush hours) affect the **frequency** and **severity** of traffic accidents. The central analytic question guiding this research is:
+
+> **"How do weather conditions and commute periods influence the frequency and severity of traffic crashes in Washington, DC in 2023?"**
+
+To answer this question, we integrate crash records with historical weather data, aiming to uncover patterns that reveal under which circumstances crashes are more likely to occur or result in serious injuries.
+
+The findings from this analysis will provide valuable insights for policymakers, traffic management authorities, and urban planners, supporting the development of data-driven strategies to enhance road safety in Washington, D.C.
+
+# 2 Data processing
+
+## 2.1 Import package
+
+```{python}
+import gdown
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+import plotly.express as px
+```
+
+## 2.2 Import Data
+
+```{python}
+# Downlaod DC crashes data
+crash_dc = pd.read_csv("Crashes_in_DC.csv")
+crash_dc.head()
+```
+
+#### source: [Crashes_DC](https://opendata.dc.gov/datasets/crashes-in-dc/about)
+
+```{python}
+# Download DC weather data
+weather_dc = pd.read_csv("dc_weather.csv")
+weather_dc.head()
+```
+
+#### source: [Weather DC](https://www.kaggle.com/datasets/taweilo/washington-dc-historical-weather-20158202407/data?utm_source=chatgpt.com)
+
+# 3. Data Cleaning
+
+Contribute: Meng Hsuan Ho
+
+```{python}
+# Standardize date columns
+crash_dc['FROMDATE_Date'] = pd.to_datetime(crash_dc['FROMDATE'], errors='coerce').dt.date
+weather_dc['datetime'] = pd.to_datetime(weather_dc['datetime']).dt.date
+
+# Filter for the year 2023
+start_date = pd.to_datetime("2023-01-01").date()
+end_date = pd.to_datetime("2023-12-31").date()
+crash_dc = crash_dc[
+  (crash_dc['FROMDATE_Date'] >= start_date) & (crash_dc['FROMDATE_Date'] <= end_date)]
+weather_dc = weather_dc[
+  (weather_dc['datetime'] >= start_date) & (weather_dc['datetime'] <= end_date)]
+```
+
+```{python}
+# Create binary columns for rain and snow
+weather_dc['is_rain'] = weather_dc['preciptype'].str.contains("rain", case=False, na=False)
+weather_dc['is_snow'] = weather_dc['preciptype'].str.contains("snow", case=False, na=False)
+```
+
+```{python}
+# Select relevant weather columns to merge
+weather_cols = ['datetime', 'is_rain', 'is_snow', 'temp','precip','snowdepth','visibility', 'sunrise', 'sunset', 'conditions', 'icon', 'description']
+
+# Merge datasets on the date
+merged_df = pd.merge(crash_dc, weather_dc[weather_cols], how='left',
+                     left_on='FROMDATE_Date', right_on='datetime')
+
+# Drop the extra datetime column after merge
+merged_df.drop(columns='datetime', inplace=True)
+merged_df.info()
+```
+
+# 4. Analysis
+
+## 4.1 Monthly Crash Counts vs Weather (Rain/Snow)
+
+Contribute: Chun Hui Chu
+
+### **Rainy Day Crashes**
+
+-   Rainy-day crashes account for 30% - 70% of monthly crashes.
+
+-   Notably high in January (\~70%) and July (\~66%).
+
+-   Lowest in November (\~32%), when clear day crashes peaked.
+
+### **Snowy Day Crashes**
+
+-   Snow-related crashes are rare, under 10% most months.
+
+-   Highest in January (\~10%) and February (\~6%).
+
+-   Zero snow-related crashes from March to October and in December.
+
+### **Clear Day Crashes**
+
+-   Ranged from 30% to 65%.
+
+-   Highest in November (\~65%), April \~ May (\~60%).
+
+-   Dips to 33% in January and July, when rainy-day crashes were high.
+
+### **Conclusions**
+
+-   Rainy weather significantly increases crash risk in certain months.
+
+-   Snow has limited influence overall but spikes in winter.
+
+-   Clear day crashes are consistently high, indicating that **weather is not the sole factor.**
+
+```{python}
+# Add month column
+merged_df['month'] = pd.to_datetime(merged_df['FROMDATE_Date']).dt.to_period('M')
+
+# Create clear day flag (no rain and no snow)
+merged_df['is_clear'] = (
+  ~merged_df['is_rain'].fillna(False)) & (~merged_df['is_snow'].fillna(False))
+
+# Monthly summary
+monthly_summary = merged_df.groupby('month').agg(
+    total_crashes=('FROMDATE_Date', 'count'),
+    rain_crashes=('is_rain', lambda x: x.sum()),
+    snow_crashes=('is_snow', lambda x: x.sum()),
+    clear_crashes=('is_clear', lambda x: x.sum())
+).reset_index()
+
+# Calculate proportions
+monthly_summary['rain_pct'] = (
+  monthly_summary['rain_crashes'] / monthly_summary['total_crashes']) * 100
+monthly_summary['snow_pct'] = (
+  monthly_summary['snow_crashes'] / monthly_summary['total_crashes']) * 100
+monthly_summary['clear_pct'] = (
+  monthly_summary['clear_crashes'] / monthly_summary['total_crashes']) * 100
+
+# Plot percentages
+plt.figure(figsize=(12, 6))
+plt.plot(
+  monthly_summary['month'].astype(str), monthly_summary['rain_pct'],
+  label='Rainy Day %', marker='o', color='skyblue')
+plt.plot(
+  monthly_summary['month'].astype(str), monthly_summary['snow_pct'],
+  label='Snowy Day %', marker='o', color='grey')
+plt.plot(
+  monthly_summary['month'].astype(str), monthly_summary['clear_pct'],
+  label='Clear Day %', marker='o', color='orange')
+plt.title("Proportion of Crashes by Weather Condition (2023, DC)")
+plt.xlabel("Month")
+plt.ylabel("Percentage of Monthly Crashes (%)")
+plt.ylim(0, 100)
+plt.xticks(rotation=45)
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+```
+
+## 4.2 Relationship Between Invisibility Conditions and Injury Severity
+
+Contribute: Dongni Li
+
+### **Daylight vs Non-Daylight Accidents:**
+
+-   Our analysis of daylight conditions reveals that accidents are more likely to occur during non-daylight hours. This suggests that nighttime conditions increases the risk of accidents.
+
+### **Accidents with High Visibility (Above 15 km):**
+
+-   When visibility is high (around 15 km or more), the severity of accidents is mainly concentrated in minor accidents (severity = 0) and light injuries (severity = 1). This suggests that under good visibility conditions, although accidents may occur more frequently, their severity is not significant. Drivers have more time to react and avoid major injuries or fatalities.
+
+### **Accidents with Low Visibility (Below 15 km):**
+
+-   When visibility drops below 15 km, the severity of accidents starts to increase, particularly with serious injuries and fatalities (severity = 2 and severity = 3). This indicates that in low-visibility conditions, drivers' reaction time and judgment are more limited, leading to more severe accidents.
+
+### **Practical Recommendations:**
+
+-   Given that accidents are more frequent in non-daylight conditions, drivers should exercise more caution while driving at night or in low-light conditions.
+
+-   Improve Road Lighting: Ensure sufficient and evenly distributed lighting in areas with low visibility (fog, rain, night). helps drivers better identify road conditions and reduces accident risks.
+
+-   Regular Maintenance of Traffic Signs and Road Markings: Regularly inspect and maintain traffic signs to ensure they are visible even in poor weather conditions. Use reflective materials or LED signs for better visibility.
+
+```{python}
+def calculate_severity(row):
+    # Calculate the severity of the accident by weighting the counts of different injuries
+    major_injuries = row['MAJORINJURIES_BICYCLIST'] + row['MAJORINJURIES_DRIVER'] + row['MAJORINJURIES_PEDESTRIAN'] + row['MAJORINJURIESPASSENGER']
+    minor_injuries = row['MINORINJURIES_BICYCLIST'] + row['MINORINJURIES_DRIVER'] + row['MINORINJURIES_PEDESTRIAN'] + row['MINORINJURIESPASSENGER']
+    fatal_injuries = row['FATAL_BICYCLIST'] + row['FATAL_DRIVER'] + row['FATAL_PEDESTRIAN'] + row['FATALPASSENGER']
+
+    # Scores based on injuries
+    if fatal_injuries > 0:
+        return 3  # Return 3 if there are fatal injuries
+    elif major_injuries > 0:
+        return 2  # Return 2 if there are major injuries
+    elif minor_injuries > 0:
+        return 1  # Return 1 if there are minor injuries
+    else:
+        return 0  # Returns 0 if there is no damage
+
+import pandas as pd
+merged_df['FROMDATE'] = pd.to_datetime(merged_df['FROMDATE'], errors='coerce').dt.tz_localize(None)
+merged_df['sunrise'] = pd.to_datetime(merged_df['sunrise'], errors='coerce').dt.tz_localize(None)
+merged_df['sunset'] = pd.to_datetime(merged_df['sunset'], errors='coerce').dt.tz_localize(None)
+# Apply the scoring function to each row of data
+merged_df['severity'] = merged_df.apply(calculate_severity, axis=1)
+# Create a “daylight” column to determine if it's daylight time or not
+merged_df['daylight'] = (merged_df['FROMDATE'] >= merged_df['sunrise']) & (merged_df['FROMDATE'] <= merged_df['sunset'])
+
+# Converts Boolean values to 1 and 0
+merged_df['daylight'] = merged_df['daylight'].astype(int)
+# View newly created “severity” columns
+print(merged_df[['severity']].head())
+```
+
+```{python}
+# Calculate the distribution of the daylights column
+daylight_counts = merged_df['daylight'].value_counts()
+
+# Plotting pie charts
+plt.figure(figsize=(8, 6))
+plt.pie(daylight_counts, labels=['No Daylight', 'Daylight'], autopct='%1.1f%%', colors=['lightcoral', 'skyblue'], startangle=90, wedgeprops={'edgecolor': 'black'})
+
+# Setting the title
+plt.title('Distribution of Daylight vs Non-Daylight Accidents')
+
+# Show charts
+plt.show()
+```
+
+```{python}
+plt.figure(figsize=(8, 6))
+sns.violinplot(x='severity', y='visibility', data=merged_df, palette="muted")
+plt.title('Visibility vs Accident Severity')
+plt.xlabel('Severity (0: No Injury, 3: Fatal)')
+plt.ylabel('Visibility (miles or km)')
+plt.show()
+```
+
+## 4.3 Geographic Crash Hotspot Analysis by Weather
+
+Contribute: Pin Tzu Tseng
+
+#### **1. Delaware Ave NE is the most dangerous crash hotspot in DC**
+
+-   As shown in the bar chart, Delaware Ave NE has significantly more crashes than any other street, with a combined total of over 150 incidents across clear and rainy conditions.
+
+-   Notably, this street is not an intersection, which indicates that heavy traffic, poor visibility, or inadequate traffic control may be contributing to high crash risk even on straight segments.
+
+#### **2. Crash hotspots remain consistent across different weather conditions**
+
+-   The interactive map reveals that many crash-prone locations persist under both clear and rainy weather, highlighting inherently hazardous locations due to poor design or high traffic volume.
+
+-   Most of these hotspots are clustered in Capitol Hill, Anacostia, and Northeast DC, which are densely populated and heavily trafficked areas.
+
+#### **3. Intersections are consistently more crash-prone than non-intersections**
+
+-   The third chart demonstrates that crashes at intersections outnumber non-intersection crashes under both clear (5,724 vs 4,897) and rainy (5,446 vs 4,641) weather.
+
+-   This suggests that intersections are structurally high-risk areas—especially during clear weather, when higher vehicle speeds or turning conflicts may increase crash likelihood.
+
+#### **Practical Recommendations**
+
+-   Prioritize interventions at Delaware Ave NE and other high-crash streets by improving signage, reducing speed limits, and optimizing visibility.
+
+-   Enhance intersection safety by adding warning signs, protected turn signals, or pedestrian islands, especially in areas with frequent turning conflicts.
+
+-   For rainy-day hotspots, install better drainage systems and apply skid-resistant surface treatments to reduce weather-related crash risks.
+
+-   Collaborate with platforms like Google Maps and Apple Maps to mark frequent crash locations on the map. During rainy weather, these apps could alert drivers to avoid high-risk roads, improving safety through real-time navigation support.
+
+```{python}
+#1. Weather classification
+def classify_weather(row):
+    if row['is_rain'] == True:
+        return 'Rainy'
+    elif row['is_snow'] == True:
+        return 'Snowy'
+    else:
+        return 'Clear'
+
+merged_df['WeatherType'] = merged_df.apply(classify_weather, axis=1)
+
+# 2. Define intersection based on distance
+def label_intersection(dist):
+    if pd.isna(dist):
+        return 'Unknown'
+    elif dist <= 30:
+        return 'Yes'
+    else:
+        return 'No'
+
+merged_df['IsIntersection'] = merged_df['OFFINTERSECTION'].apply(label_intersection)
+
+# 3. Filter valid rows
+filtered = merged_df[
+    merged_df['WeatherType'].isin(['Clear', 'Rainy', 'Snowy']) &
+    merged_df['LATITUDE'].notna() &
+    merged_df['LONGITUDE'].notna()
+]
+```
+
+```{python}
+weather_intersection_street_counts = (
+    merged_df
+    .groupby(['WeatherType', 'IsIntersection'])
+    .size()
+    .reset_index(name='CrashCount')
+    .sort_values(by=['WeatherType', 'CrashCount'], ascending=[True, False]))
+
+#total crash bar chart
+
+# set style
+sns.set(style="whitegrid")
+
+plt.figure(figsize=(8, 6))
+barplot = sns.barplot(
+    data=weather_intersection_street_counts,
+    x='WeatherType',
+    y='CrashCount',
+    hue='IsIntersection',
+    palette='Set2')
+
+# main label and label
+plt.title('Crash Counts by Weather Type and Intersection Status')
+plt.xlabel('Weather Type')
+plt.ylabel('Number of Crashes')
+
+# label the number of crash on the chart
+for p in barplot.patches:
+    barplot.annotate(
+        f'{int(p.get_height())}',
+        (p.get_x() + p.get_width() / 2., p.get_height()),
+        ha='center', va='bottom', fontsize=9
+    )
+
+plt.legend(title='Is Intersection')
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+# DC Map with crash
+# 1. Filter valid records: must have weather, coordinates, and a valid street name
+filtered_all = merged_df[
+    merged_df['WeatherType'].isin(['Clear', 'Rainy', 'Snowy']) &
+    merged_df['LATITUDE'].notna() &
+    merged_df['LONGITUDE'].notna() &
+    (merged_df['NEARESTINTSTREETNAME'].str.upper() != 'ROUTE NOT FOUND')
+]
+
+# 2. Group by location, weather, intersection status, and street name
+#    Then count the number of crashes at each unique location
+all_hotspots = (
+    filtered_all
+    .groupby(['WeatherType', 'LATITUDE', 'LONGITUDE', 'IsIntersection', 'NEARESTINTSTREETNAME'])
+    .size()
+    .reset_index(name='CrashCount')
+)
+
+# 3. Select the top 100 hotspots for each weather condition
+top_100_by_weather = (
+    all_hotspots
+    .sort_values(['WeatherType', 'CrashCount'], ascending=[True, False])
+    .groupby('WeatherType')
+    .head(100)
+    .reset_index(drop=True)
+)
+
+# 4. Plot interactive map using Plotly
+fig = px.scatter_mapbox(
+    top_100_by_weather,
+    lat="LATITUDE",
+    lon="LONGITUDE",
+    color="WeatherType",          # Use color to distinguish weather type
+    size="CrashCount",            # Size of circle represents crash frequency
+    size_max=20,
+    zoom=11,
+    height=700,
+    mapbox_style="open-street-map",  # Simple, readable base map
+    hover_name="NEARESTINTSTREETNAME",
+    hover_data={
+        "CrashCount": True,
+        "IsIntersection": True,
+        "LATITUDE": False,
+        "LONGITUDE": False
+    },
+    title="🚦 Top 100 Crash Hotspots per Weather Type"
+)
+
+fig.show()
+```
+
+```{python}
+top5_streets = (
+    top_100_by_weather
+    .groupby('NEARESTINTSTREETNAME')['CrashCount']
+    .sum()
+    .sort_values(ascending=False)
+    .head(5)
+)
+
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+# Filter for the top 5 road segments.
+filtered_top5 = top_100_by_weather[top_100_by_weather['NEARESTINTSTREETNAME'].isin(top5_streets.index)]
+
+plt.figure(figsize=(10, 5))
+sns.barplot(
+    data=filtered_top5,
+    x='NEARESTINTSTREETNAME',
+    y='CrashCount',
+    hue='WeatherType',
+    palette=['lightgreen','skyblue','grey'],
+    errorbar=None
+)
+
+plt.title("Top 5 Streets with Most Crashes by Weather Type")
+plt.xticks(rotation=45, ha='right')
+plt.xlabel("Street")
+plt.ylabel("Crash Count")
+plt.tight_layout()
+plt.show()
+```
+
+## 4.4 Crash counts during commute times on rainy vs non-rainy days
+
+Contribute: Meng Hsuan Ho
+
+### **Commute vs Non-Commute Overall Crash Proportion (Weekdays, 7–9 AM & 4–6 PM):**
+
+-   Commute Crash Proportion: 9.76%
+
+-   Non-Commute Crash Proportion: 90.24%
+
+-   Summary: Although it is often assumed that rush hours are high-risk periods, the vast majority of crashes (over 90%) actually occur outside commute periods.
+
+### **Crash Proportions During Commute Periods (Rainy vs Non-Rainy Days):**
+
+-   Evening Commute (4–6 PM):
+
+    -   Non-Rainy Crashes: 53.97%
+
+    -   Rainy Crashes: 46.03%
+
+-   Morning Commute (7–9 AM):
+
+    -   Non-Rainy Crashes: 51.90%
+
+    -   Rainy Crashes: 48.10%
+
+-   Summary: Roughly a 50/50 split between rainy and non-rainy day crashes. Typically, the number of rainy days is much smaller than non-rainy days (DC has about 100 rainy days per year on average). Despite this, rainy days account for nearly half of the commute-time crashes. Thus, weather (rainy conditions) is a major risk factor specifically during commute periods, even if commute crash counts are lower overall.
+
+### **Practical Recommendations**
+
+-   During rainy commute hours (7–9 AM, 4–6 PM):
+
+    -   Implement dynamic speed limit reductions.
+
+    -   Install anti-skid road markings and warning signs.
+
+    -   Increase police patrols and real-time traffic alerts.
+
+-   Smart traffic management systems that adjust traffic signal timing based on weather and congestion.
+
+```{python}
+# Convert FROMDATE to time frame
+merged_df['FROMTIME'] = pd.to_datetime(merged_df['FROMDATE'], errors='coerce').dt.time
+
+# Add a column to indicate day of week (Monday=0, Sunday=6)
+merged_df['weekday'] = pd.to_datetime(merged_df['FROMDATE_Date']).dt.weekday
+```
+
+```{python}
+# Define commute vs non-commute
+def commute_time(row):
+    t = row['FROMTIME']
+    weekday = row['weekday']
+
+    if pd.isnull(t) or pd.isnull(weekday):
+        return 'Non-Commute'
+
+    # Only Monday-Friday (weekday 0-4) are considered for commute
+    if weekday <= 4:
+        if (pd.to_datetime('07:00:00').time() <= t <= pd.to_datetime('09:00:00').time()) or \
+           (pd.to_datetime('16:00:00').time() <= t <= pd.to_datetime('18:00:00').time()):
+            return 'Commute'
+    return 'Non-Commute'
+
+merged_df['commute_status'] = merged_df.apply(commute_time, axis=1)
+```
+
+```{python}
+# Count crashes
+commute_counts = merged_df['commute_status'].value_counts()
+
+# Calculate proportion
+commute_proportion = (commute_counts['Commute'] / commute_counts.sum()) * 100
+non_commute_proportion = (commute_counts['Non-Commute'] / commute_counts.sum()) * 100
+
+# Print proportions
+print(f"Commute crash proportion: {commute_proportion:.2f}%")
+print(f"Non-Commute crash proportion: {non_commute_proportion:.2f}%")
+```
+
+```{python}
+# Plot
+plt.figure(figsize=(8, 6))
+bars = plt.bar(commute_counts.index, commute_counts.values, color=['lightgreen', 'lightcoral'])
+plt.title('Crash Counts: Commute vs Non-Commute Time (Weekdays, 2023)')
+plt.xlabel('Time Category')
+plt.ylabel('Number of Crashes')
+plt.grid(axis='y')
+
+# Add number labels
+for bar in bars:
+    height = bar.get_height()
+    plt.annotate(
+      f'{height}', xy=(bar.get_x() + bar.get_width() / 2, height),
+      xytext=(0, 3), textcoords="offset points", ha='center', va='bottom')
+plt.tight_layout()
+plt.show()
+plt.close()
+```
+
+```{python}
+# Define commute periods based on FROMTIME and weekday
+def commute_period(row):
+    t = row['FROMTIME']
+    weekday = row['weekday']
+
+    if pd.isnull(t) or pd.isnull(weekday):
+        return None
+
+    # Only apply commute periods on weekdays (Monday-Friday)
+    if weekday <= 4:
+        if (t >= pd.to_datetime('07:00:00').time()) and (t <= pd.to_datetime('09:00:00').time()):
+            return 'Morning Commute'
+        elif (t >= pd.to_datetime('16:00:00').time()) and (t <= pd.to_datetime('18:00:00').time()):
+            return 'Evening Commute'
+    return None
+
+merged_df['commute_period'] = merged_df.apply(commute_period, axis=1)
+```
+
+```{python}
+# Filter only valid commute periods
+commute_df = merged_df[merged_df['commute_period'].notnull()]
+
+# Group by commute period and rain condition
+summary = commute_df.groupby(['commute_period', 'is_rain']).size().unstack(fill_value=0)
+
+# Rename columns
+summary.columns = ['Non-Rainy Crashes', 'Rainy Crashes']
+
+# Calculate total and percentages
+summary['Total Crashes'] = summary['Non-Rainy Crashes'] + summary['Rainy Crashes']
+summary['Rainy Crash %'] = (summary['Rainy Crashes'] / summary['Total Crashes']) * 100
+summary['Non-Rainy Crash %'] = (summary['Non-Rainy Crashes'] / summary['Total Crashes']) * 100
+
+# Display result
+print(summary[['Non-Rainy Crash %', 'Rainy Crash %']])
+```
+
+```{python}
+# Prepare data for plotting
+count_df = summary[['Non-Rainy Crashes', 'Rainy Crashes']]
+
+# Plot stacked bar
+count_df.plot(kind='bar', stacked=True, figsize=(10,6), color=['orange','skyblue'])
+plt.title('Rainy vs Non-Rainy Crash Proportions during Commute Times (Weekdays, 2023)')
+plt.xlabel('Commute Period')
+plt.ylabel('Count of Crashes')
+plt.xticks(rotation=0)
+plt.legend(['Non-Rainy', 'Rainy'])
+# plt.ylim(0, 100)
+plt.grid(axis='y')
+plt.tight_layout()
+plt.show()
+```
+
+# 5. Conclusion
+
+Contribute: Chun Hui Chu
+
+Through comprehensive analysis of crash data and weather conditions in Washington, D.C., several key insights were uncovered:
+
+-   **Weather Impact**: Rainy days significantly elevate crash risks, particularly in January and July, whereas snow has a more limited but noticeable impact during winter months.
+
+-   **Visibility and Lighting**: Accidents are more frequent during non-daylight hours. Low visibility conditions (\<15 km) are strongly associated with more severe injuries and fatalities.
+
+-   **Geographic Hotspots**: Delaware Ave NE and intersections across Capitol Hill, Anacostia, and Northeast DC were identified as persistent high-crash locations regardless of weather.
+
+-   **Commute vs Non-Commute**: Surprisingly, most crashes occur outside of typical commuting hours, but rainy conditions substantially increase crash risks during peak commute times (7–9 AM, 4–6 PM).
+
+These findings highlight the interplay between environmental factors and roadway safety, providing actionable insights to enhance urban traffic safety.
+
+# 6. Practical Recommendations
+
+Contribute: ALL
+
+Based on the analytical findings, we propose the following targeted strategies:
+
+### 1. Weather-Responsive Measures
+
+-   **During Rainy Commute Hours (7–9 AM, 4–6 PM)**:
+
+```         
+-    Implement dynamic speed limit reductions.
+
+-    Install anti-skid road markings and weather-activated warning signs.
+
+-    Deploy real-time traffic alerts and increased police patrols.
+```
+
+### 2. Improve Visibility and Roadway Lighting
+
+-   Upgrade road lighting systems in areas with frequent non-daylight crashes.
+
+-   Use reflective traffic signs and LED-based signals to enhance visibility during low-light and adverse weather conditions.
+
+### 3. Intersection and Hotspot Safety Enhancements
+
+-   Prioritize Delaware Ave NE and other identified high-risk streets:
+
+```         
+-    Improve signage and reduce speed limits.
+
+-    Install protected turn signals, pedestrian islands, and advance warning systems.
+```
+
+-   Focus on intersections:
+
+```         
+-    Enhance road surface friction at intersections, especially for rainy conditions.
+
+-    Optimize intersection design to reduce conflicts and confusion.
+```
+
+### 4. Real-Time Navigation Support
+
+-   Collaborate with digital navigation platforms (e.g., Google Maps, Apple Maps) to:
+
+```         
+-    Mark high-risk crash zones.
+
+-    Alert drivers during adverse weather conditions to avoid accident-prone areas.
+```
+
+### 5. Infrastructure Upgrades
+
+-   Install better drainage systems at rainy-day crash hotspots.
+
+-   Apply skid-resistant pavement treatments to reduce wet-road crashes.
